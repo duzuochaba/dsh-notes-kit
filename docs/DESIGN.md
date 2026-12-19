@@ -1,168 +1,170 @@
-# 笔记 · 设计正本
+# Notes · Design Document
 
-> 一句话定位：右栏写、改、存，存完直接发到当前对话；主面板把每条笔记平铺成卡片墙；同一套页签里带一个**本机搜索**页签（对话 + 记忆 / 知识 / 技能 / 插件 / 笔记，关键词全文检索，不调模型）和一个中英翻译页签（可选 DSH 默认主模型或本地模型；一次 5 个译法、记住选了哪个）。
-> 工程文档随代码改；用法看 [`../README.md`](../README.md)。
+English | [中文](DESIGN.zh.md)
 
-## 一、它解决什么
+> One-sentence positioning: write, edit and save in the right sidebar, then send it straight into the current conversation after saving; the main panel lays every note out as a card wall; the same tab set includes a **local search** tab (conversations + memory / knowledge / skills / plugins / notes, keyword full-text search, no model calls) and a Chinese–English translation tab (DSH's default main model or a local model; five translations per request, remembers which one you chose).
+> Engineering docs change with the code; for usage see [`../README.md`](../README.md).
 
-- **谁 · 场景 · 卡点**：在对话里想到一段话（要问的、要记的、要发出去的），先得切到别处写，再复制回输入框；中间产物散在剪贴板里。
-- **一句话定位**：贴着当前会话的便签纸——写完就发，发完还在；浮窗里还多一个**本机搜索**页签（把一个忘了出处的词，从对话与记忆 / 知识 / 技能 / 插件 / 笔记里找回来，不耗 token）和一个中英翻译页签（可选 DSH 默认主模型或本地模型；输入中文出英文 5 版、输入英文出中文 5 版，选择与历史可回看）。
-- **它不是什么**：不是知识库（不分类、不沉淀、不自动召回）；不是会话浏览器（搜索只为找原话而读对话，不总结、不改写、不把命中送进模型）；不是待办（没有状态与提醒）；搜索不做语义问答 / 向量检索；翻译也不是通用 AI 助手——只做中英互译，每次 5 个风格可比的译法，不聊天；模型限于 DSH 默认主模型或本地模型，不是通用助手。
-- **为什么是插件**：要一个常驻在右栏、能写能发、又不离开当前对话的输入面。技能与脚本给不了输入面；`pane.tab` 是唯一「贴着会话 + 有输入框」的座位。翻译要和输入贴在同一块浮窗里，并走 DSH 已配好的 llm 服务（默认主模型或本地模型）；搜索要读 DSH 的会话日志、接入右侧栏文档预览、又能浮在任何界面上——插件是最短的承载方式。
+## 1. What it solves
 
-## 二、业务模型
+- **Who · scenario · sticking point**: you think of a passage while in a conversation (something to ask, to jot down, to send out), but first have to switch elsewhere to write it and then copy it back into the input box; intermediate results are scattered across the clipboard.
+- **One-sentence positioning**: a sticky note attached to the current session — finish writing and send it, and it is still there after sending; the floating window also has a **local search** tab (recover a word whose source you forgot from conversations and memory / knowledge / skills / plugins / notes, without spending tokens) and a Chinese–English translation tab (DSH's default main model or a local model; Chinese input yields 5 English versions, English input yields 5 Chinese versions; choices and history can be revisited).
+- **What it is not**: not a knowledge base (no classification, no distillation, no automatic recall); not a session browser (search only reads conversations to find the original words — it does not summarize, rewrite, or feed hits to a model); not a to-do list (no states or reminders); search does not do semantic Q&A or vector retrieval; translation is not a general AI assistant either — it only translates between Chinese and English, five stylistically comparable translations per request, no chat; models are limited to DSH's default main model or a local model, not a general assistant.
+- **Why it is a plugin**: it needs an input surface that sits permanently in the right sidebar, can write and send, and does not leave the current conversation. Skills and scripts cannot provide an input surface; `pane.tab` is the only seat that is "attached to the session + has an input box". Translation needs to sit in the same floating window as the input and use DSH's configured llm service (default main model or local model); search needs to read DSH's session logs, connect to the right-sidebar document preview, and float above any UI — a plugin is the shortest way to carry it.
 
-- **核心对象**：一条笔记 `{ id, body, createdAt, updatedAt, lastSentAt? }`，存在本机 JSON 文件里；一条笔记的全部内容就是 `body`，标题不单独存，取第一条非空行。
-- **正交维度**：单一状态机。没有标签、分层、状态；创建、修改、删除、发出是动作，不是状态。
-- **状态机**：
+## 2. Business model
+
+- **Core object**: a note `{ id, body, createdAt, updatedAt, lastSentAt? }`, stored in a local JSON file; the entire content of a note is `body`; the title is not stored separately and is taken from the first non-empty line.
+- **Orthogonal dimensions**: a single state machine. No tags, tiers, or states; create, edit, delete, send are actions, not states.
+- **State machine**:
 
   ```text
-  新稿（只在编辑区） --保存--> 已存 --改--> 已存（updatedAt 变） --发--> 已存 + 已发（lastSentAt 变）
-        |                        |
-        +-----取消/清空----------> 丢弃          +--删除--> 消失
+  New draft (editor only) --Save--> Saved --Edit--> Saved (updatedAt changes) --Send--> Saved + Sent (lastSentAt changes)
+        |                         |
+        +-----Cancel/Clear-------> Discarded       +--Delete--> Gone
   ```
 
-  右栏的「编辑中」是视图状态，不是业务状态；切走再回来按 `id` 重新读。
-- **名词口径**：**保存** = 写进本机文件；**发到会话** = 把已保存的正文作为一条用户消息送进当前对话。发送不会修改正文，只更新 `lastSentAt`。
-- **翻译对象**：一条翻译记录 `{ id, text, sourceLang, targetLang, results[5]{style,text}, selectedIndex, selectedAt, createdAt, engine{id,name,provider,model}? }`，存在 `translations.json`。`sourceLang/targetLang` 取 `zh|en`；`style` 固定五档 `literal/natural/concise/casual/formal`，界面按档位本地化名字。`engine.id` 取 `default`（DSH 默认主模型）或 `local`（本地模型）；旧记录没有这一项，照常读。
-- **模型偏好**：`translations.json` 顶层 `preferredEngine`（`default|local`，缺省 `default`），与历史同一份文件、同一个写点；它是「上次用哪个」，不是当前的实时可用性。
-- **翻译状态**：模型给出 5 个互不相同的译文才算一条记录生成；`selectedIndex=null` 是未选，点一个译法写 `selectedIndex + selectedAt`，改选覆盖前一次（只留最后一次）。
-- **搜索文档（派生，不入账）**：一条 `{ uid, kind, title, sub, path, time, text, source }`，`kind ∈ chat|memory|knowledge|skill|plugin|note`。对话「一条消息 = 一条文档」（uid=`<sessionId>#<seq>`），Markdown「一份文件 = 一条」，笔记「一条笔记 = 一条」；`source` 记来源（会话目录名 / 文件绝对路径 / notes:file），供增量整来源替换。
-- **搜索台账**：`sources{ uid, kind, mtimeMs, size }` 记每个来源的指纹。索引是派生数据，不是第二份真源。
+  "Editing" in the right sidebar is a view state, not a business state; switch away and back, and it re-reads by `id`.
+- **Terminology**: **save** = write to the local file; **send to conversation** = send the saved body as a user message into the current conversation. Sending does not modify the body; it only updates `lastSentAt`.
+- **Translation object**: a translation record `{ id, text, sourceLang, targetLang, results[5]{style,text}, selectedIndex, selectedAt, createdAt, engine{id,name,provider,model}? }`, stored in `translations.json`. `sourceLang/targetLang` are `zh|en`; `style` has a fixed set of five values `literal/natural/concise/casual/formal`, and the UI localizes their names per style. `engine.id` is `default` (DSH's default main model) or `local` (local model); old records lack this field and are read as usual.
+- **Model preference**: the top-level `preferredEngine` (`default|local`, defaults to `default`) of `translations.json`; the same file and the same write point as the history; it means "which one was used last time", not current real-time availability.
+- **Translation state**: a record is generated only when the model gives 5 mutually distinct translations; `selectedIndex=null` means unselected; clicking a translation writes `selectedIndex + selectedAt`; choosing another overwrites the previous one (only the latest is kept).
+- **Search documents (derived, not entered in the ledger)**: a document `{ uid, kind, title, sub, path, time, text, source }`, `kind ∈ chat|memory|knowledge|skill|plugin|note`. Conversation: "one message = one document" (uid=`<sessionId>#<seq>`); Markdown: "one file = one"; notes: "one note = one"; `source` records the origin (session directory name / absolute file path / notes:file), for incremental whole-source replacement.
+- **Search ledger**: `sources{ uid, kind, mtimeMs, size }` records the fingerprint of each source. The index is derived data, not a second source of truth.
 
-## 三、主链路
+## 3. Main flow
 
-1. **写一条**：右栏编辑区输入 → 保存 → 文件写入、revision +1 → 右栏与主面板各自重读（同进程事件）→ 状态行显示「已保存 · 时间」。
-2. **改一条**：右栏最近列表点一条（或主面板点卡片）→ 正文进编辑区 → 保存 → 同一条 `id` 覆盖 `body`，`updatedAt` 刷新并排在前面。
-3. **发一条**：点「发到会话」→ 若正文有未保存改动先保存 → 现取当前会话（右栏用槽位 `sessionId`；悬浮窗发送那一刻读 `sidebarRight.mounted`）→ 有会话：Host 取它的 live agent → `agent.followup()` 追加一条用户消息 → 打 `lastSentAt`；会话没开跑时 409，右栏正文退回输入框，悬浮窗退到「开新会话填草稿」并提示。没有当前会话（悬浮窗）：在当前（或最近）项目空间开一个新会话，把正文填进输入框，**不自动提交、不写 `lastSentAt`**，由人按回车发。
-4. **最容易做错的一条**（发送失败时）：
+1. **Write a note**: type in the right-sidebar editor → save → file is written, revision +1 → right sidebar and main panel each re-read (in-process event) → the status line shows "Saved · time".
+2. **Edit a note**: click an item in the right sidebar's recent list (or a card in the main panel) → body goes into the editor → save → the same `id` overwrites `body`, `updatedAt` refreshes and it moves to the front.
+3. **Send a note**: click "Send to conversation" → if the body has unsaved changes, save first → read the current session live (the right sidebar uses the slot's `sessionId`; the floating window reads `sidebarRight.mounted` at the moment of sending) → with a session: Host gets its live agent → `agent.followup()` appends a user message → set `lastSentAt`; if the session is not running, 409, the right sidebar's body goes back into the input box, and the floating window falls back to "open a new session and fill the draft" with a notice. Without a current session (floating window): open a new session in the current (or most recent) workspace and fill the body into the input box, **do not auto-submit, do not write `lastSentAt`**; the person presses Enter to send.
+4. **The easiest thing to get wrong** (when sending fails):
 
-   | 选什么 | 结果 | 对端看到什么 |
+   | What you choose | Result | What the destination shows |
    |:--|:--|:--|
-   | 直接报错、正文留在编辑区 | 内容不丢，但用户要自己找回来 | 输入框空着，需手动重发 |
-   | 退回输入框 + 明确提示（本件） | 内容不丢，一步就能发 | 输入框里是正文，状态行说「会话没开跑：内容已放回输入框」 |
+   | Just report the error, leave the body in the editor | Content is not lost, but the user has to retrieve it themselves | The input box stays empty; they must resend manually |
+   | Return it to the input box + a clear notice (this work) | Content is not lost; one step to send | The input box holds the body; the status line says "Session not running: content put back into the input box" |
 
-5. **搜索一次**：搜索页签输入 ≥2 字 → 防抖 260ms 后 `GET /notes/search?q=…`（回车立即搜）。Host 若索引还没建好：先 `kick()` 后台建索引，请求立刻回 `building:true`，界面每 1.2s 轮询进度；建好后：≥3 字的词走 FTS5 trigram `MATCH`，更短的词用 `LIKE` 兜底，多个词 AND；每类取 top 8（对话每个会话至多 2 条，免得一个长对话刷屏），按 bm25 排序。每条只回一段命中片段，不回全文。
-6. **搜索结果去哪**：对话 → `uiWorkspace.openSession(sessionId)` 切回原对话；笔记 → 进「写」页签的编辑区（当前草稿脏时先静默保存）；Markdown 文件 → `sidebarRight.openResource(dsh-resource://file/session/<当前会话>/<绝对路径>)` 在右侧栏的文档预览打开（没有当前会话 / 服务时状态行说明，不冒充已打开）。
-7. **增量对账（让索引随使用长）**：每次搜索请求先 `kick()` 一次后台刷新；按 `mtimeMs + size` 比 `sources` 台账指纹——没变的来源跳过，变了的来源整来源重建（先删该 source 的旧 docs，再插新 docs，FTS 触发器同步），新增来源加进来，扫描里消失的来源连 docs 一起删掉。**索引已建好时路由先 `await ensureFresh()` 再查**：刚写下的笔记、刚聊完的话下一次搜索就能搜到；只有真正的首次建索引（空库 / 还没有可用快照）不 await，立即回 `building:true` 由界面轮询。重开 DSH 后盘上已有 docs 时也先当可用，第一次搜索等一次增量对账即可，不再走 building 轮询。触发来源：会话日志追加一帧 / 新会话 / 改或增删一份记忆、知识、技能、插件 Markdown / 改 `notes.json`。首次全量约 20–40 秒（1.2GB 压缩日志解压 + 抽约 11MB 对话正文 + 750 来个 Markdown），之后查询 1–50ms。不做后台定时扫描或文件 watcher：不用搜索就不耗 CPU、不占进程，靠「每次搜索先对账」保证读到之前的最新；rank 是固定 bm25，不随点击学习。
-8. **翻译一次**：翻译页签首次切入读 `/notes/translations` → 得到历史、`engines`（两项：`default` / `local`，各带 `available` 与 `reason`）与 `preferredEngine` → 界面只把 `available` 的引擎当选项（默认主模型、本地模型两个都可用才显示选择器；本机没有本地模型时不显示本地选项，只显示主模型并说明）→ 选模型 → `POST /notes/translations/engine` 记偏好 → 用户输入 + 方向（auto / zh-en / en-zh）→ `POST /notes/translate`（带 `engine`）→ Host 按「有汉字算中文，否则英文」定原文语种、按方向定目标语种 → 解析引擎：`default` 现取 `agentDefaultModel.currentSelection()`（provider / model / 推理档，主模型超时 `defaultTimeoutMs`），`local` 取 `cordis.patch.yml` 的 `translation`（本地超时 `timeoutMs`，推理档 `reasoningEffort`）→ 校验这台机器的 DSH 里是否真有本地 provider / model（`llm.listProviders()` / `listModels()`）→ `llm.stream`（system 要求 5 个固定风格的 JSON 字符串数组）→ 校验恰好 5 个互不相同 → 写 `translations.json`（含 `entry.engine` 与 `preferredEngine`）→ 返回 entry，界面把最新一条展开成 5 张可选卡片；点一个结果 → `POST /notes/translations/select` → 写 `selectedIndex/selectedAt`。
-9. **翻译失败**：空输入 400、超 `maxChars` 413、未知引擎 / 参数 400、没有 llm 服务 503、显式选的引擎在这台机器不可用 409（本地 provider / 模型不存在、没配默认主模型、不可用引擎不能记为偏好）、模型报错 / 格式连两次不对 / 输出截断 502、超时 504；只有成功才写记录，失败状态行给原因、原文不动。格式不对只自动重问一次，不拿补位或空译文凑 5 条。
+5. **Search once**: type ≥2 characters in the Search tab → after a 260ms debounce, `GET /notes/search?q=…` (Enter searches immediately). If Host has not built the index yet: call `kick()` to build it in the background, the request immediately returns `building:true`, and the UI polls progress every 1.2s; once built: terms of ≥3 characters use FTS5 trigram `MATCH`, shorter terms fall back to `LIKE`, multiple terms are ANDed; take the top 8 of each kind (at most 2 per conversation so one long conversation cannot flood the list), ordered by bm25. Each result returns only one matching snippet, not the full text.
+6. **Where search results go**: conversation → `uiWorkspace.openSession(sessionId)` switches back to the original conversation; note → goes into the Write tab's editor (silently save the current draft first if it is dirty); Markdown file → `sidebarRight.openResource(dsh-resource://file/session/<current session>/<absolute path>)` opens it in the right sidebar's document preview (when there is no current session / service, the status line explains instead of pretending it is open).
+7. **Incremental reconciliation (let the index grow with use)**: every search request first calls `kick()` once to refresh in the background; compare `mtimeMs + size` against the `sources` ledger fingerprint — unchanged sources are skipped, changed sources are rebuilt as a whole source (first delete that source's old docs, then insert the new docs, FTS triggers sync), new sources are added, and sources that vanished from the scan are removed together with their docs. **Once the index is built, the route first does `await ensureFresh()` and then queries**: a note just written or a conversation just finished is searchable on the next search; only a genuine first build (empty DB / no usable snapshot yet) does not await, and immediately returns `building:true` for the UI to poll. After reopening DSH, if docs already exist on disk, they are treated as usable too; the first search waits for one incremental reconciliation and no longer goes through building polling. Triggers: a session log appends a frame / a new session / a memory, knowledge, skill or plugin Markdown file is changed, added or deleted / `notes.json` changes. The first full build takes about 20–40 seconds (decompress 1.2GB of compressed logs + extract about 11MB of conversation text + around 750 Markdown files), then queries take 1–50ms. No background scheduled scan or file watcher: if you don't search, no CPU is spent and no process is held; "reconcile before every search" guarantees you see the latest up to that point; rank is a fixed bm25 and does not learn from clicks.
+8. **Translate once**: entering the Translate tab for the first time reads `/notes/translations` → gets the history, `engines` (two entries: `default` / `local`, each with `available` and `reason`) and `preferredEngine` → the UI only treats `available` engines as options (the selector is shown only when both the default main model and the local model are available; if this machine has no local model, the local option is not shown, only the main model with an explanation) → choose a model → `POST /notes/translations/engine` records the preference → user input + direction (auto / zh-en / en-zh) → `POST /notes/translate` (with `engine`) → Host determines the source language by "contains Han characters = Chinese, otherwise English", and the target language by direction → resolve engine: `default` reads `agentDefaultModel.currentSelection()` live (provider / model / reasoning tier, main model timeout `defaultTimeoutMs`), `local` reads `translation` in `cordis.patch.yml` (local timeout `timeoutMs`, reasoning tier `reasoningEffort`) → verify that this machine's DSH really has the local provider / model (`llm.listProviders()` / `listModels()`) → `llm.stream` (system requires a JSON string array of 5 fixed styles) → verify exactly 5 mutually distinct translations → write `translations.json` (including `entry.engine` and `preferredEngine`) → return the entry, and the UI expands the newest one into 5 selectable cards; click a result → `POST /notes/translations/select` → write `selectedIndex/selectedAt`.
+9. **Translation failure**: empty input 400, over `maxChars` 413, unknown engine / parameters 400, no llm service 503, explicitly selected engine unavailable on this machine 409 (local provider / model does not exist, default main model not configured, an unavailable engine cannot be recorded as preference), model error / format wrong twice in a row / output truncated 502, timeout 504; only success writes a record; the failure status line gives the reason and the source text stays untouched. For a wrong format it automatically asks only once more, and does not pad with placeholders or empty translations to make 5.
 
-## 四、设计判据
+## 4. Design criteria
 
-1. **一条笔记只有一个字段 `body`**：标题从正文派生。反例：另存 `title`，改正文忘改标题，两处打架。
-2. **发送必须先保存**：发出去的正文 = 屏幕上保存过的那份。反例：直接发编辑区的草稿，文件与对话不一致。
-3. **写只走一个函数 + revision**：保存、删除都带 `baseRevision`，对不上回 409 并附最新账目。反例：两个窗口各写一份，后写者静默覆盖。
-4. **发送座位跟着会话走，服务也现取**：右栏用槽位自带的 `sessionId`；悬浮窗发送前现读 `sidebarRight.mounted`，读不到就开新会话填草稿，不猜「上次的会话」。`sidebarRight` / `uiWorkspace` 都是不声明 inject 的可选服务，**注册座位时只留 getter，发送那一刻再取**——服务比插件晚就绪时不能把 `undefined` 当永久值。反例：主面板加一个「发到会话」，实际发到上次打开的会话；或注册时快照服务，晚到就被误判成「没有当前会话」。
-5. **降级必须可见**：会话不在时把正文放回输入框并说明；坏文件先备份再读成空账。反例：静默清空、或只留一句「失败」。
-6. **平铺是主面板的职责**：主面板是画廊，不是第二个编辑器；编辑是弹层，关掉仍回到画廊。反例：主面板常驻两个 textarea。
-7. **5 条必须是模型真实给出的 5 条不同译文**：解析失败 / 重复 / 不足 / 超出都当失败，最多重问一次；不截断凑数、不复制、不编造。反例：模型给 4 条，界面复制一条补成 5。
-8. **翻译历史与选择只走 Host 落盘**：和笔记一样，主机一个 JSON 文件是唯一真源；界面不拿 localStorage / sessionStorage 存历史。反例：换窗口 / 刷新就丢历史。
-9. **两个引擎都是显式选择，互不偷偷切换；本地是否可用由 DSH 运行时说了算**：`default` 每次现取 DSH 默认主模型（provider / model / 推理档），`local` 取 `cordis.patch.yml` 的 `translation`；GET 时问 `llm.listProviders()` / `listModels()` 判定本地是否真存在。同事的机器没配本地模型 → 只显示主模型并说明，本地不作为选项；显式选了不可用的引擎就报原因、保留原文，不换成另一个。反例：把 omlx-local 写死在界面上，没本地模型的同事一点就报错；或 oMLX 没起就偷偷改调主模型。
-10. **翻译由人发起，不是模型工具**：只在点「翻译」/ 快捷键时调用模型，不随输入自动打请求；不注册模型工具、不注入系统提示。反例：每次键入都打一次本地模型。
-11. **搜索默认零 token**：不调用 LLM、不接向量 / embedding、不注册模型工具、不注入系统提示；命中的片段只回给界面，不自动塞回会话。反例：每次搜索先让模型把全部历史读一遍再总结。
-12. **索引是派生缓存，不是第二份真源**：索引落 `~/.dsh/cache/notes-search/index.db`，可删可重建；原文永远在会话日志 / Markdown / notes.json。反例：把笔记或对话复制进索引后只改索引。
-13. **只索引「对话正文」**：人类来源（`source.kind=user`）的 user 消息 + 助手回答的 text 块 + 会话标题；reasoning、tool call / result、system 提示、其它来源的注入消息都不搜。反例：为了「全」索引 1.2GB 原始日志，噪音大、索引膨胀、还会搜出思考里的废词。
-14. **索引懒建、不堵调用**：第一次搜索才开工；Host 不 await 全量建索引，后台逐文件异步跑，搜索返回 `building` 状态，界面轮询。反例：插件加载时同步扫 1400 个会话，把 Host 和界面卡住。
-15. **浮窗必须显式 no-drag**：DSH Desktop 的窗口拖拽行用 `-webkit-app-region: drag`，且 Electron 按几何而非层叠命中——浮窗盖到顶部那些行上时，标题栏拖动、关闭按钮的指针事件都会被系统吞掉（看着像卡死，React 其实好好的）。`.nt-float` 声明 `-webkit-app-region: no-drag`，把整个浮窗矩形从拖拽区里抠出来。反例：以为 z-index 比顶栏高就能接收点击。
+1. **A note has only one field `body`**: the title is derived from the body. Counterexample: store a separate `title`, change the body but forget the title, and the two conflict.
+2. **Sending must save first**: the body that goes out = the copy saved on screen. Counterexample: send the draft in the editor directly, and the file and conversation diverge.
+3. **Writes go through one function + revision**: save and delete both carry `baseRevision`; a mismatch returns 409 with the latest state. Counterexample: two windows each write a copy, and the later writer silently overwrites.
+4. **The sending seat follows the session, and services are also read live**: the right sidebar uses the slot's own `sessionId`; the floating window reads `sidebarRight.mounted` just before sending, and if it cannot be read, opens a new session and fills the draft instead of guessing "the last session". `sidebarRight` / `uiWorkspace` are both optional services without a declared inject, **keep only a getter when registering the seat, fetch at the moment of sending** — when a service arrives later than the plugin, `undefined` must not be treated as a permanent value. Counterexample: add a "send to conversation" to the main panel that actually sends to the last opened session; or snapshot services at registration and misjudge a late arrival as "no current session".
+5. **Degradation must be visible**: when the session is absent, put the body back into the input box and explain; for a corrupt file, back it up before reading it as an empty store. Counterexample: silent clearing, or leaving only a "failed".
+6. **Tiling is the main panel's job**: the main panel is a gallery, not a second editor; editing is a dialog, and closing it still returns to the gallery. Counterexample: two permanent textareas in the main panel.
+7. **The 5 must be 5 genuinely different translations given by the model**: parse failure / duplicates / too few / too many all count as failure, ask again at most once; do not truncate to fill the count, copy, or fabricate. Counterexample: the model gives 4 and the UI copies one to make 5.
+8. **Translation history and choices only persist through Host**: like notes, a single JSON file on the host is the only source of truth; the UI does not put history in localStorage / sessionStorage. Counterexample: switching windows / refreshing loses history.
+9. **Both engines are explicit choices, never silently switched; whether local is available is decided by the DSH runtime**: `default` fetches DSH's default main model (provider / model / reasoning tier) each time, `local` takes `translation` from `cordis.patch.yml`; on GET it asks `llm.listProviders()` / `listModels()` to determine whether the local one really exists. A colleague's machine without a local model → show only the main model and explain, local is not an option; explicitly choosing an unavailable engine reports the reason and keeps the source text, without switching to the other. Counterexample: hard-code omlx-local in the UI so a colleague without a local model gets an error when clicking; or silently call the main model when oMLX is not running.
+10. **Translation is initiated by a person, not a model tool**: the model is invoked only when "Translate" / the shortcut is pressed, with no automatic request on input; no model tools registered, no system prompt injected. Counterexample: hitting the local model on every keystroke.
+11. **Search costs zero tokens by default**: no LLM calls, no vector / embedding integration, no model tools registered, no system prompt injected; matching snippets go only back to the UI and are not automatically inserted back into the conversation. Counterexample: each search first has the model read the whole history and then summarize.
+12. **The index is a derived cache, not a second source of truth**: the index lives at `~/.dsh/cache/notes-search/index.db`, can be deleted and rebuilt; the originals always live in session logs / Markdown / notes.json. Counterexample: copy notes or conversations into the index and then modify only the index.
+13. **Only "conversation text" is indexed**: user messages of human origin (`source.kind=user`) + the assistant's text blocks + session titles; reasoning, tool call / result, system prompts, and injected messages from other sources are not searched. Counterexample: indexing 1.2GB of raw logs "for completeness" brings high noise, bloats the index, and also surfaces junk words from thinking.
+14. **The index is built lazily and does not block calls**: work starts only on the first search; Host does not await the full build and runs asynchronously file by file in the background, search returns a `building` status and the UI polls. Counterexample: synchronously scanning 1400 sessions at plugin load, freezing Host and the UI.
+15. **The floating window must explicitly opt out of drag**: DSH Desktop's window drag row uses `-webkit-app-region: drag`, and Electron hits by geometry rather than stacking — when the floating window covers those top rows, title-bar dragging and close-button pointer events are swallowed by the system (it looks frozen, but React is actually fine). `.nt-float` declares `-webkit-app-region: no-drag`, cutting the whole floating-window rectangle out of the drag region. Counterexample: assuming a z-index above the top bar is enough to receive clicks.
 
-## 五、被否掉的做法
+## 5. Rejected approaches
 
-| 做法 | 为什么否掉 |
+| Approach | Why it was rejected |
 |:--|:--|
-| 主面板也放「发到会话」 | 主面板是 root 座位，拿不到当前会话；`sidebarRight.mounted` 在主面板打开时恰为 `undefined`，只能猜「上次的会话」——发错会话比少一个按钮更糟。没会话的场景交给悬浮窗：开新会话填草稿，不猜 |
-| 用 `localStorage` 存笔记 | 换机器 / 清缓存就丢；笔记是可核对的本机资产，必须落文件 |
-| 让模型通过工具读写笔记 | 这一版要的是「人写、人发」；加工具会把每步成本抬上去，也会引入「模型自己改笔记」的误写面 |
-| 单独存标题字段 | 标题 = 第一条非空行，少一个字段就少一处不一致 |
-| 会话头再加一个入口图标 | 会话头已有 11 个工具位；右栏引导 + 左栏入口足够，不再加第 12 个 |
-| 给右栏做多页签（列表 / 编辑 / 设置） | 右栏上限 3 段 12 行；一页把「写 + 最近」放下就够，多页签反而把编辑藏起来 |
-| 每次只给 3 条、或复制补成 5 条 | 用户要的是 5 条真实可选的译法；宁缺毋假，凑数等于没得选 |
-| 用 localStorage 存翻译历史 | 清缓存 / 换窗口就丢；历史是要能回查的本机记录，必须落文件 |
-| 让多个模型各出一个译法投票 | 一次调用给 5 个风格更省时；「用哪个模型」由人显式选（主模型或本地），不自动投票或挑便宜的 |
-| 边打字边自动翻译 / 5 条分 5 次请求 | 本地模型有延迟，按字打请求会卡；一次请求出 5 条，点按钮或快捷键才发 |
-| 给翻译另开一个 tab 或独立窗口 | 要和原文、笔记贴在同一块浮窗里；同页签 = 同一份草稿视线，不切窗 |
-| 搜索每次调模型 / 让模型读历史再回答 | 每问一次都耗 token、慢；要的是本地把原话找回来，关键词全文检索 token 为 0 |
-| embedding / 向量索引 | 要模型批量算向量、占盘、引依赖；「只记得一个词」用关键词就能召回，v1 关键词够用 |
-| 索引 reasoning / 工具结果 / 系统注入 | 量是对话正文的几倍、噪音高；那些是过程不是人说的话 |
-| Host 启动时全量建索引 | 拖慢插件加载与重载；第一次搜索再建，界面给进度 |
-| 每次搜索全量重扫日志 | 1.2GB zstd 解压约 30 秒；按 (mtime, size) 指纹增量后只碰变过的文件 |
-| 搜索另开一个入口 / 新座位 | 它属于笔记窗里的第四个页签（写 / 最近 / 搜索 / 翻译）；不占新座位、不加会话头图标 |
+| Also put "Send to conversation" in the main panel | The main panel is a root seat and cannot get the current session; `sidebarRight.mounted` is exactly `undefined` when the main panel is open, so it can only guess "the last session" — sending to the wrong session is worse than one fewer button. Leave the no-session case to the floating window: open a new session and fill a draft, don't guess |
+| Use `localStorage` for notes | Lost when changing machines / clearing the cache; notes are verifiable local assets and must be stored in files |
+| Let the model read and write notes through tools | This version wants "written by people, sent by people"; adding tools raises the cost of every step and also introduces a mis-write surface of "the model edits notes on its own" |
+| Store a separate title field | Title = the first non-empty line; one fewer field means one fewer place for inconsistency |
+| Add another entry icon to the session header | The session header already has 11 tool slots; the right-sidebar guide + left-sidebar entry are enough, do not add a 12th |
+| Give the right sidebar multiple tabs (list / edit / settings) | The right sidebar is capped at 3 sections and 12 rows; one page can hold "write + recent", and more tabs would hide editing instead |
+| Return only 3 each time, or copy to pad to 5 | The user wants 5 real, selectable translations; better fewer than fake — padding equals having no choice |
+| Use localStorage for translation history | Lost when clearing the cache / switching windows; history is a local record that must be reviewable, so it must go to the files |
+| Have multiple models each produce one translation and vote | One call yielding 5 styles is faster; "which model" is explicitly chosen by a person (main model or local), no automatic voting or picking the cheap one |
+| Translate automatically while typing / split 5 results into 5 requests | Local models have latency; a request per keystroke would lag; one request yields 5, sent only on button or shortcut |
+| Give translation its own tab or separate window | It must sit in the same floating window as the source text and notes; the same tab = the same draft sightline, no window switching |
+| Call a model on every search / let the model read history then answer | Every query burns tokens and is slow; what is wanted is recovering the original words locally; keyword full-text search costs 0 tokens |
+| embedding / vector index | It would require the model to compute vectors in batches, take disk space, and pull in dependencies; "I only remember one word" can be recalled by keywords, and for v1 keywords are enough |
+| Index reasoning / tool results / system injections | The volume is several times the conversation text and noisy; those are process, not what people said |
+| Build the full index on Host startup | Slows plugin loading and reloading; build on the first search, with progress in the UI |
+| Rescan all logs on every search | Decompressing 1.2GB of zstd takes about 30 seconds; with incremental (mtime, size) fingerprints only changed files are touched |
+| Give search its own entry / new seat | It belongs to the fourth tab in the notes window (Write / Recent / Search / Translate); it takes no new seat and adds no session-header icon |
 
-## 六、数据与写入
+## 6. Data and writes
 
-- **文件**：`~/.dsh/notes/notes.json`，JSON：`{ version, revision, notes[] }`；目录 0700、文件 0600。路径由 `cordis.patch.yml` 的 `dataDir` 决定。
-- **唯一写点**：Host 的 `store.mutate()`。保存 / 删除 / 发送（只写 `lastSentAt`）都走它；Client 不直接写盘。
-- **原子性与并发**：进程内写队列串行；临时文件 `notes.json.tmp-*` 写完再 `rename`。带 `baseRevision` 的**改**对不上 revision 时 409，响应带最新 `notes` 与 `revision`，调用方重读再写；**新建**没有底稿可覆盖，不受别处 revision 影响。
-- **来源**：八条路由都要求 `Origin` 与 `Host` 同源（浏览器发请求带 Origin）；跨站页面 403。没有 Origin 的本机工具 / 自检请求放行——这不是权限系统，只挡跨站页面。
-- **迁移与兼容**：读入时逐条清洗（缺 `id` 补、缺时间补、按 `updatedAt` 排序），未知字段忽略；`version` 目前只写不读。坏 JSON 改名成 `notes.json.broken-<时间戳>` 后按空账继续，下一次写会建新文件。
-- **翻译文件**：`~/.dsh/notes/translations.json`，`{ version, revision, entries[] }`，目录 0700、文件 0600。写只有 Host 的 `createTranslationStore().mutate()` 一处：翻译成功 unshift 一条、按 `createdAt` 倒序；选择只改那一条；`maxHistory` 超出在每次写时丢最旧。
-- **翻译路由校验**：`/notes/translate`、`/notes/translations/select` 只收 POST + 同源；`/notes/translations` GET 供读。`translation.maxChars` 超了 413；选择下标不在 0–4 会 400，记录不在 404；选择不改原文与译文。
-- **翻译坏文件**：同笔记——改名 `.broken-<时间戳>` 后按空账继续；读入逐条清洗，`results` 不是恰好 5 条 / 空文本 / 无 `id` 的记录丢掉；`selectedIndex` 只接受 0–4 的整数。
-- **搜索索引文件**：`~/.dsh/cache/notes-search/index.db`，SQLite FTS5 trigram、WAL、`synchronous=NORMAL`。表 `docs`（正文 / 标题 / 元数据）、`docs_fts`（external content + AI / AD / AU 触发器同步）、`sources`（mtimeMs / size 台账）。`PRAGMA user_version` 与代码不符就丢表重建。目录由 `search.indexDir` 决定（默认 `~/.dsh/cache/notes-search`，0700 创建）。来源根全部可在 `cordis.patch.yml` 的 `search` 段改：`sessionsRoot`、`memoryRoot`、`knowledgeRoot`、`skillRoots`、`pluginRoot`；单文件上限 `maxFileBytes`（默认 1.5MB，超出跳过）。
-- **搜索路由**：`/notes/search?q=…` 只收 GET、同源；q 超 300 字 413；空查询 / 1 字不扫库（回 `tooShort`）。返回 `{ query, elapsedMs, total, groups[{kind, results[]}], perKind, ready, building, refreshing, progress{done,total}, docs, lastError }`，每条结果只带 `{uid, kind, title, sub, path, time, snippet, sessionId?/noteId?}`，不回全文。
-- **搜索索引的写入**：只有 Host 的 `createSearchIndex()`；一次刷新一个事务（BEGIN IMMEDIATE / COMMIT），按来源 `DELETE docs WHERE source=?` 再插；失败回滚并保留旧数据。`kick()` 不等完成，`ensureFresh()` 供自检 await。
+- **File**: `~/.dsh/notes/notes.json`, JSON: `{ version, revision, notes[] }`; directory 0700, file 0600. The path is determined by `dataDir` in `cordis.patch.yml`.
+- **Single write point**: Host's `store.mutate()`. Save / delete / send (only writes `lastSentAt`) all go through it; the Client does not write to disk directly.
+- **Atomicity and concurrency**: an in-process write queue serializes writes; the temp file `notes.json.tmp-*` is written and then `rename`d. An **edit** with `baseRevision` that does not match the revision returns 409, the response carries the latest `notes` and `revision`, and the caller re-reads before writing; a **create** has no base draft to overwrite and is not affected by revisions elsewhere.
+- **Origin**: all eight routes require `Origin` to be same-origin with `Host` (browsers send Origin with requests); cross-site pages get 403. Local tools / self-check requests without Origin are allowed — this is not a permission system, it only blocks cross-site pages.
+- **Migration and compatibility**: each item is sanitized on read (fill missing `id`, fill missing timestamps, sort by `updatedAt`), unknown fields are ignored; `version` is currently write-only. A corrupt JSON file is renamed to `notes.json.broken-<timestamp>` and then continued as an empty store; the next write creates a new file.
+- **Translation file**: `~/.dsh/notes/translations.json`, `{ version, revision, entries[] }`, directory 0700, file 0600. There is only one write point: Host's `createTranslationStore().mutate()`: a successful translation unshifts one entry, descending by `createdAt`; selecting modifies only that entry; when `maxHistory` is exceeded, the oldest is dropped on every write.
+- **Translation route validation**: `/notes/translate`, `/notes/translations/select` accept only POST + same-origin; `/notes/translations` GET is for reading. Exceeding `translation.maxChars` gives 413; a selection index outside 0–4 gives 400, a missing record 404; selecting does not alter the source text or translations.
+- **Corrupt translation file**: same as notes — rename to `.broken-<timestamp>` and continue as an empty store; each item is sanitized on read; records whose `results` are not exactly 5 entries / empty text / missing `id` are dropped; `selectedIndex` accepts only integers 0–4.
+- **Search index file**: `~/.dsh/cache/notes-search/index.db`, SQLite FTS5 trigram, WAL, `synchronous=NORMAL`. Tables `docs` (body / title / metadata), `docs_fts` (external content + AI / AD / AU triggers syncing), `sources` (mtimeMs / size ledger). If `PRAGMA user_version` does not match the code, drop the tables and rebuild. The directory is determined by `search.indexDir` (default `~/.dsh/cache/notes-search`, created 0700). All source roots are configurable in the `search` section of `cordis.patch.yml`: `sessionsRoot`, `memoryRoot`, `knowledgeRoot`, `skillRoots`, `pluginRoot`; single-file limit `maxFileBytes` (default 1.5MB, larger files skipped).
+- **Search route**: `/notes/search?q=…` accepts only GET, same-origin; q over 300 characters 413; an empty query / 1 character does not scan the DB (returns `tooShort`). Returns `{ query, elapsedMs, total, groups[{kind, results[]}], perKind, ready, building, refreshing, progress{done,total}, docs, lastError }`; each result carries only `{uid, kind, title, sub, path, time, snippet, sessionId?/noteId?}`, not the full text.
+- **Writes to the search index**: only Host's `createSearchIndex()`; one refresh is one transaction (BEGIN IMMEDIATE / COMMIT), deleting by source `DELETE docs WHERE source=?` and then inserting; on failure roll back and keep the old data. `kick()` does not wait for completion; `ensureFresh()` is for self-checks to await.
 
-## 七、入口与座位
+## 7. Entries and seats
 
-| 类 | 候选入口 | 用不用 | 为什么 |
+| Type | Candidate entry | Use? | Why |
 |:--|:--|:--|:--|
-| 承载 | `main` 主面板 | 用 | 一次看全部笔记，平铺卡片；离开对话看整页 |
-| 承载 | `sidebar.right.pane.tab` 右栏 | 用 | 边聊边写、写完就发；也是唯一拿得到 `sessionId` 的座位 |
-| 入口 | `sidebar.panellist` 左栏一级入口 | 用 | 主面板要有门；图标 + 文案「笔记」 |
-| 入口 | `sidebar.right.tab.guide.entry` 右栏引导 | 用 | 第一次用的人从 `+` 发现它 |
-| 入口 | `conversation.session.header.utilities` 会话头 | 不用 | 已有 11 个工具位；右栏引导够近，再加图标是净负担 |
-| 入口 | `sidebar.footer.action` 侧栏脚 | 用 | 用户要「任何界面点一下就写」；侧栏脚在每种界面都在，做全局开关 |
-| 承载 | `shell.overlay` 全局浮层 | 用 | 悬浮窗要盖在任何界面之上；root 座位不依赖会话，写与存照常 |
-| 动作位 | 输入上沿 / 下沿 / 底栏 | 不用 | 会把「写」变成一条常驻条，和输入框抢位置；底栏还是 single 独占 |
-| 入口 | `conversation.session.header.utilities` 会话头（复核） | 不用 | 侧栏脚已经能全局开；会话头再加一个图标仍是净负担 |
-| 其他 | 模型工具 / 命令 | 不用 | 这一版只服务人手写手发（见 §五） |
+| Hosting | `main` main panel | Yes | See all notes at once as tiled cards; leave the conversation to see the whole page |
+| Hosting | `sidebar.right.pane.tab` right sidebar | Yes | Write while chatting, send as soon as written; also the only seat that gets `sessionId` |
+| Entry | `sidebar.panellist` left-sidebar top-level entry | Yes | The main panel needs a door; icon + label "Notes" |
+| Entry | `sidebar.right.tab.guide.entry` right-sidebar guide | Yes | First-time users discover it from `+` |
+| Entry | `conversation.session.header.utilities` session header | No | Already 11 tool slots; the right-sidebar guide is close enough, another icon is a net burden |
+| Entry | `sidebar.footer.action` sidebar footer | Yes | The user wants "one click to write from any screen"; the sidebar footer is present on every screen, so it serves as the global toggle |
+| Hosting | `shell.overlay` global overlay | Yes | The floating window must sit above any screen; the root seat does not depend on a session, writing and saving work as usual |
+| Action slot | Input top edge / bottom edge / bottom bar | No | Would turn "write" into a permanent bar competing with the input box for space; the bottom bar is also exclusive to single |
+| Entry | `conversation.session.header.utilities` session header (rechecked) | No | The sidebar footer can already open globally; another session-header icon is still a net burden |
+| Other | Model tools / commands | No | This version only serves people writing and sending by hand (see §5) |
 
-- **搜索的座位**：不加新座位；它是右栏与悬浮窗共用的 `NotesPane` 里第四个页签（写 / 最近 / 搜索 / 翻译）。浮窗 / 右栏窄于 322px 时隐藏「在整页打开」链接（`.nt-pane` 容器查询），四个页签不换行。
-- **inject 与成本**：`['slots','locale','layout']`，右栏服务走可选的 `ctx.inject(['sidebarRightTabs'])`；悬浮窗的 `sidebarRight` / `uiWorkspace` 走可选 `ctx.get`，且只在发送那一刻取（注册时不留快照）；翻译的 llm 服务与默认模型选择同样在调用那一刻 `ctx.get('llm')` / `ctx.get('agentDefaultModel')`，不声明必选依赖。无工具 schema、无系统提示注入；Host 只在 `ctx.inject(['webServer'])` 里挂九条路由，不常驻定时器。翻译历史只在首次切到翻译页签时拉一次，不随笔记面板挂载预取。
-- **降级**：没有 `webServer` → 界面显示「读取失败」+ 重试，笔记文件不受影响；没有 `sidebarRightTabs` → 右栏那半不注册（`ctx.inject` 可选依赖），主面板与左栏仍可用；会话不在 → 右栏发送 409，正文退回输入框；悬浮窗没会话或 409 → 开新会话填草稿（不自动发），开不了 → 正文留在编辑区并提示；消息已进会话但发送时间没写回 → 仍按成功回，避免重发；没有 llm 服务 → 翻译页签状态行报原因（笔记与历史读取照常）；同事机器没本地 provider / model → 本地选项不出现、只显示主模型并说明，不报错；没配默认主模型 → default 标不可用并说明，本地若可用仍可选；两个都不可用 → 翻译按钮禁用并给原因；显式选的引擎不可用 → 409 原因，不换模型。
-- **兼容**：路由与数据结构都是本插件私有；其他插件不读它。`lastSentAt` 是新增可选字段，旧数据没有也照常读；`translations.json` 的 `preferredEngine` 与 `entry.engine` 都是新增可选字段，旧文件没有时读成 `default` 与「不显示模型」，照常可用。
+- **Search's seat**: no new seat; it is the fourth tab in `NotesPane`, shared by the right sidebar and the floating window (Write / Recent / Search / Translate). When the floating window / right sidebar is narrower than 322px, the "open full page" link is hidden (`.nt-pane` container query); the four tabs do not wrap.
+- **inject and cost**: `['slots','locale','layout']`; right-sidebar services go through optional `ctx.inject(['sidebarRightTabs'])`; the floating window's `sidebarRight` / `uiWorkspace` go through optional `ctx.get`, fetched only at the moment of sending (no snapshot kept at registration); the translation llm service and default model selection are likewise read at call time with `ctx.get('llm')` / `ctx.get('agentDefaultModel')`, without declaring required dependencies. No tool schemas, no system-prompt injection; Host only mounts nine routes inside `ctx.inject(['webServer'])`, with no permanent timers. Translation history is fetched once only on first switching to the Translate tab, not prefetched when the notes panel mounts.
+- **Degradation**: no `webServer` → the UI shows "Failed to load" + retry, note files unaffected; no `sidebarRightTabs` → that half of the right sidebar is not registered (optional `ctx.inject` dependency), the main panel and left sidebar still work; session absent → right-sidebar send 409, body returns to the input box; floating window without a session or on 409 → open a new session and fill a draft (not auto-sent), if it cannot open → body stays in the editor with a notice; message already entered the session but send time was not written back → still report success to avoid resending; no llm service → the Translate tab's status line reports the reason (notes and history reading still work); colleague's machine has no local provider / model → the local option does not appear, only the main model with an explanation, no error; no default main model configured → default is marked unavailable with an explanation, local remains selectable if available; both unavailable → the Translate button is disabled with a reason; explicitly chosen engine unavailable → 409 with reason, no model switching.
+- **Compatibility**: routes and data structures are private to this plugin; other plugins do not read them. `lastSentAt` is a new optional field; old data without it reads as usual; `translations.json`'s `preferredEngine` and `entry.engine` are both new optional fields; old files without them read as `default` and "no model shown", and work as usual.
 
-## 八、界面与交互
+## 8. UI and interactions
 
-- **结构**：
-  - 右栏：`页签行（写 · 最近 · 翻译 · 新建 · 在整页打开） / 状态行 / 页体`（翻译页签的状态行在页体内）。不画标题行——DSH 的页签 chip 已经写着「笔记」，再重复一行图标 + 标题 + 条数是噪音，条数交给主面板。写页体是占满剩余高度的 textarea，底栏只留「删除（编辑态）· 保存 · 发到会话」；最近页体是可展开的清单（唯一滚动区），展开读全文，行内可编辑 / 发送。
-  - 主面板：`品牌头（图标 + 标题 + 条数 + 新建） / 概览带（共 N 条 · 今天 N 条 · 最近保存） / 主体（平铺网格，唯一滚动区） / 状态行（文件路径 + 保存说明） / 编辑弹层`。
-  - 悬浮窗（`shell.overlay`）：`拖动条（图标 + 笔记 + 关闭） / 右栏同一套页签与编辑区`；默认 380×600，可拉伸（右边缘 / 下边缘 / 右下角，最小 280×320，视口小则收），位置与尺寸一起存 `localStorage`，左栏脚的开关与它自己的关闭键共用一个状态。 `.nt-float` 带 `-webkit-app-region: no-drag`：即使停在 DSH 顶栏的窗口拖拽行上，标题栏拖动与关闭键仍收得到指针事件。 浮窗是「再淡 50% 的淡黄壳 + 纯白内容面」：在 `.nt-float` 作用域设 `--nt-shell:color-mix(in srgb,#FFFCEB 50%,#FFFFFF)`（约 `#FFFFF5`；深色 `#211D11`），`--dsw-alias-bg-base` / `--dsw-alias-bg-layer-1` 都取 `var(--nt-shell)`；输入框（`.nt-compose` / `.nt-tr-input`）、笔记正文块（`.nt-item-text`）、翻译记录（`.nt-tr-entry` / `.nt-tr-full` / `.nt-tr-result`）用 `--nt-surface:#FFFFFF` 纯白（深色 `#26241E`）；用户最终定的口径是「直接换成白色」，此前的 FCFCFC / 50% 混色方案作废。右栏与主面板不变。
-  - 翻译页签（右栏与悬浮窗同一套组件）：`方向段（自动 / 中→英 / 英→中） + 模型段（主模型 / 本地模型，仅两个都可用时显示） / 当前模型标注（或「没有可用翻译模型：原因」/「这台电脑没配本地模型，只列出 DSH 主模型」） / 输入框 / 翻译行（按钮 + 快捷键提示 + 字数） / 状态行 / 历史区`。历史每条：`方向 + 时间 + 已选档位（或未选） + 原文两行 + 已选译文一行`；展开后是原文全文 + 5 张译法卡片（风格标签 + 译文，已选有 ✓ 与高亮），有 `engine` 的记录在详情里显示「模型：xxx」。最新一条翻译完自动展开。等待文案带当前模型名。
-- **一条内容的阅读顺序**：右栏最近：标题（第一条非空行）→ 时间 · 已发 → 展开后是全文与「编辑 / 发到会话 / 字数」。主面板卡片：标题 → 预览（最多 4 行）→ 时间 · 字数 · 已发。
-- **主要动作的位置**：写与发固定在编辑区底栏（编辑区拉到底，按钮只占一行）；删除是底栏左侧的垃圾桶，只在编辑态出现且两段确认；最近页展开后的「编辑」把正文放回写页签。主面板的新建在品牌头右侧，删在弹层左端。悬浮窗的开关在左栏脚，窗内右上角关闭；两处是同一个状态。
-- **空态 / 加载态 / 错误态**：空态说下一步（「在右栏『笔记』里写第一条」）；加载态一句「正在读笔记…」；错误态给原因 + 重试；保存与发送都有进行中与成功文案（状态行）。翻译的空态「还没有翻译记录。输入中文或英文，选一个译法。」，加载态「正在读翻译记录…」并带重试；翻译中按钮「正在翻译…」，成功「5 个译法已生成，点选一个记录你的选择」，失败状态行给模型原因，选择成功「已记录：选「自然」」、失败「记录选择失败：…」；原文留在输入框不丢。
-- **键盘与焦点**：`⌘/Ctrl + Enter` 保存；翻译输入框里 `⌘/Ctrl + Enter` 触发翻译；`Esc` 关闭主面板弹层（有改动先问「放弃 / 继续编辑」）；打开编辑时焦点进 textarea，关闭后回到触发它的卡片；状态行 `aria-live`，行内发送与卡片的可访问名带笔记标题；译法卡片是带 `aria-pressed` 的按钮，已选 / 未选可被读屏识别。输入框（笔记 / 翻译 / 主面板弹层）聚焦不画 textarea 内描边，只由外层容器 1px 边框转品牌色提示焦点。
-- **宽度与密度**：右栏 336 单列，编辑区随面板高度拉到底（min 120px），最近页最多列 30 条、超出给「在整页看全部」；悬浮窗默认 380×600（可拉伸，最小 280×320；窄视口自动收），标题行可拖动，位置与尺寸记在本机；主面板 800 宽走 `minmax(220px, 1fr)` 自适应，宽屏 3 列、窄屏 1 列；字号 10–13，无 <10。主面板编辑弹层宽 720（窄则收），高度随当前面板高度自适应（上下各留 16px），正文吃满剩余高度；遮罩压暗 15%，弹层底色用实色 `bg-base`，不用半透明白叠在暗遮罩上发灰。翻译页签在 280 最窄宽度下方向段可折行；历史每次渲染 50 条，超出给「再看 N 条」；`nt-tr` 是唯一滚动区，译法卡片纵向堆叠不横滚。
-- **显式例外**：主面板「平铺 N 列」是对 `标准3` §6.7「默认单列」的显式例外，理由只有一条——用户原话「平铺式」；列宽 ≥220px，336 宽自然落成 1 列，不横向溢出。右栏带编辑器同样是对侧栏类型卡「0 编辑器」的显式例外，理由：用户明确要求「在右侧页签输入」。
-- **搜索页签**：`搜索框（放大镜 + input[type=search]） / 状态行 / 进度条（首次建索引时） / 按来源分组的结果`。六类固定顺序：对话、记忆、知识、技能、插件、笔记；每条是 `标题 / 副信息（项目或文件路径 · 时间） / 片段`，命中词用 `<mark class="nt-sr-mark">` 高亮（不是 HTML 字符串）。空查询给「搜什么 + 不调模型」的提示；少于 2 字提示太短、不发请求；未建好显示「正在建立本机索引… N%」并轮询；建好后状态行显示「N 条结果 · 本机检索，不调用模型（· 索引在后台更新）」；无结果显示换词建议；出错给原因 + 重试。输入防抖 260ms，回车立即搜；结果按相关度每组至多 8 条，可点区域为整条按钮（键盘可达）。
-- **可逆性**：保存即覆盖、不弹二次确认；删除两段确认（右栏与主面板同一规则）；弹层有改动时关闭先问「放弃 / 继续编辑」；发送失败只在「会话不在」时退回输入框，其它错误留在编辑区；在右栏内切换（页签 / 新建 / 点另一条 / 在整页打开）不丢草稿，切去改另一条前先静默保存未保存的改动；草稿按会话暂存在本窗口（`sessionStorage`），收起右栏 / 切会话再回来还在。悬浮窗的草稿独立于会话（键 `global:float`），关窗再开不丢；重开位置也记住。翻译译文与历史不随页签切换丢失（翻译组件常驻、只切显隐），改选不前问、后一次覆盖前一次；输入原文与历史都在切换页签时保留。关窗后翻译输入框内容不保留（历史已落盘），这一点与笔记草稿不同。
+- **Structure**:
+  - Right sidebar: `tab row (Write · Recent · Translate · New · Open full page) / status line / tab body` (the Translate tab's status line is inside the body). No title row — DSH's tab chip already says "Notes"; repeating an icon + title + count would be noise, and the count goes to the main panel. The Write body is a textarea filling the remaining height; the bottom bar keeps only "Delete (edit mode) · Save · Send to conversation"; the Recent body is an expandable list (the only scrolling area), expanding shows the full text, and rows can be edited / sent inline.
+  - Main panel: `brand header (icon + title + count + New) / overview strip (N total · N today · last saved) / body (tiled grid, the only scrolling area) / status line (file path + save explanation) / edit dialog`.
+  - Floating window (`shell.overlay`): `drag bar (icon + Notes + close) / the same set of tabs and editor as the right sidebar`; default 380×600, resizable (right edge / bottom edge / bottom-right corner, minimum 280×320, shrinks in a small viewport), position and size both saved in `localStorage`, the left-sidebar footer toggle and its own close button share one state. `.nt-float` declares `-webkit-app-region: no-drag`: even when sitting over DSH's top-bar window-drag rows, title-bar dragging and the close button still receive pointer events. The floating window is "a pale-yellow shell diluted another 50% + a pure white content surface": inside the `.nt-float` scope set `--nt-shell:color-mix(in srgb,#FFFCEB 50%,#FFFFFF)` (about `#FFFFF5`; dark `#211D11`), both `--dsw-alias-bg-base` / `--dsw-alias-bg-layer-1` take `var(--nt-shell)`; the input box (`.nt-compose` / `.nt-tr-input`), note body blocks (`.nt-item-text`), and translation records (`.nt-tr-entry` / `.nt-tr-full` / `.nt-tr-result`) use `--nt-surface:#FFFFFF` pure white (dark `#26241E`); the user's final decision was "just switch to white"; the earlier FCFCFC / 50% blend scheme is abandoned. The right sidebar and main panel are unchanged.
+  - Translate tab (same component set in the right sidebar and floating window): `direction segment (Auto / zh→en / en→zh) + model segment (main model / local model, shown only when both are available) / current model label (or "No translation model available: reason" / "No local model configured on this computer; only the DSH main model is listed") / input box / translate row (button + shortcut hint + character count) / status line / history area`. Each history entry: `direction + time + selected style (or unselected) + two lines of source text + one line of the selected translation`; expanded: full source text + 5 translation cards (style label + translation, the selected one has ✓ and a highlight); records with `engine` show "Model: xxx" in the details. The newest entry expands automatically after translation completes. The waiting message includes the current model name.
+- **Reading order of one item**: right-sidebar Recent: title (first non-empty line) → time · sent → expanded: full text and "Edit / Send to conversation / character count". Main-panel card: title → preview (up to 4 lines) → time · character count · sent.
+- **Where primary actions live**: Write and Send are fixed at the bottom bar of the editor (the editor stretches to the bottom, buttons occupy one row only); Delete is the trash can on the left of the bottom bar, shown only in edit mode, with two-step confirmation; "Edit" after expanding in Recent puts the body back into the Write tab. Main-panel New is on the right of the brand header, delete on the left end of the dialog. The floating window's toggle is in the left-sidebar footer, and it closes at the top-right inside the window; both share one state.
+- **Empty / loading / error states**: the empty state says what to do next ("Write your first note in the right-sidebar Notes tab"); loading says "Reading notes…"; the error state gives the reason + retry; saving and sending both have in-progress and success copy (status line). Translation's empty state "No translation history yet. Enter Chinese or English and pick a translation.", loading "Reading translation history…" with retry; while translating the button says "Translating…", success "5 translations generated — click one to record your choice", a failure status line gives the model's reason, selection succeeds "Recorded: chose 'Natural'", fails "Failed to record selection: …"; the source text stays in the input box and is not lost.
+- **Keyboard and focus**: `⌘/Ctrl + Enter` saves; in the translation input `⌘/Ctrl + Enter` triggers translation; `Esc` closes the main-panel dialog (with changes it first asks "Discard / Keep editing"); opening edit moves focus into the textarea, closing returns it to the triggering card; the status line is `aria-live`, inline send and cards' accessible names include the note title; translation cards are buttons with `aria-pressed`, so selected / unselected is readable by screen readers. Focusing an input box (notes / translation / main-panel dialog) draws no textarea inner outline; only the 1px border on the outer container switches to the brand color to indicate focus.
+- **Width and density**: right sidebar 336 single column, the editor stretches to the bottom with panel height (min 120px), the Recent tab lists at most 30 entries and offers "see all on the full page" beyond that; floating window defaults to 380×600 (resizable, minimum 280×320; shrinks automatically in narrow viewports), the title row is draggable, position and size are remembered on this machine; main panel 800 wide uses `minmax(220px, 1fr)` responsively, 3 columns on wide screens and 1 on narrow; font sizes 10–13, none <10. The main-panel edit dialog is 720 wide (shrinks when narrow), height adapts to the current panel height (16px top and bottom), body fills the remaining height; the scrim dims 15%, the dialog background uses a solid `bg-base`, not semi-transparent white stacked on a dark scrim which turns gray. In the Translate tab, at the narrowest width 280 the direction segment may wrap; history renders 50 entries at a time and offers "show N more" beyond that; `nt-tr` is the only scrolling area, translation cards stack vertically without horizontal scrolling.
+- **Explicit exceptions**: the main panel's "tile N columns" is an explicit exception to `标准3` §6.7 "default single column", for one reason only — the user's own words "tiled style"; column width ≥220px, 336 width naturally falls into 1 column without horizontal overflow. The right sidebar with an editor is likewise an explicit exception to the sidebar type card's "0 editors", because the user explicitly asked for "input in the right-sidebar tab".
+- **Search tab**: `search box (magnifying glass + input[type=search]) / status line / progress bar (during first index build) / results grouped by source`. Six fixed kinds in order: conversations, memory, knowledge, skills, plugins, notes; each is `title / sub-info (project or file path · time) / snippet`, matched terms highlighted with `<mark class="nt-sr-mark">` (not an HTML string). Empty query gives a hint "what to search + no model calls"; fewer than 2 characters says too short, no request; before ready it shows "Building local index… N%" and polls; once built the status line shows "N results · local search, no model calls (· index updating in the background)"; no results gives suggestions for other terms; an error gives the reason + retry. Input debounces 260ms, Enter searches immediately; results by relevance, at most 8 per group, the clickable area is the whole row button (keyboard reachable).
+- **Reversibility**: save overwrites immediately without a second confirmation; delete has two-step confirmation (same rule in right sidebar and main panel); closing a dialog with changes first asks "Discard / Keep editing"; send failure returns the body to the input box only when "the session is absent", other errors stay in the editor; switching inside the right sidebar (tab / New / clicking another item / open full page) does not lose the draft; before switching away to edit another one, unsaved changes are saved silently; the draft is kept per session in this window (`sessionStorage`), so collapsing the right sidebar / switching sessions and coming back still has it. The floating window's draft is independent of sessions (key `global:float`), and closing and reopening the window does not lose it; the reopened position is remembered too. Translation results and history do not get lost on tab switches (the translation component stays mounted, only its visibility toggles); changing the choice does not ask first, the later one overwrites the earlier; the source input and history are kept when switching tabs. After closing the window, the translation input content is not kept (history is already on disk) — this differs from the note draft.
 
-## 九、已知限制
+## 9. Known limitations
 
-1. **草稿只到窗口级**：`sessionStorage` 按会话暂存，刷新页面还在；关掉应用 / 换窗口就没了——接受，不引第二套持久化真源。
-2. **主面板不能发送**：root 座位没有当前会话 id——接受，发送在右栏与悬浮窗；主面板脚注不承诺发送。
-3. **搜索只做关键词全文检索**：不做语义 / 同义词 / 跨语言；≥3 字的词走 FTS5 trigram，2 字词 `LIKE` 兜底（大库下会慢一点）；不做日期范围 / 来源筛选 / 分页（每类 top 8）。条数上限 2000，超出丢最旧——接受，笔记是便签不是知识库。
-4. **发送是追加用户消息**：会触发当前会话起一轮回答——接受，这正是「发到当前会话」的含义；不想触发回答时不要点发送。
-5. **坏文件只保底不修复**：坏稿改名留存、读成空账——接受，自动修复 JSON 的风险高于丢一次可见的备份。
-6. **弹层不做焦点陷阱**：Tab 可以走到弹层外，只做初始焦点、Esc、关闭回焦——接受，笔记弹层不是阻断式流程；真正要防的「误关丢内容」用二次确认挡。
-7. **主面板不提供发送**：它拿不到当前会话 id；入口是「左栏对话 → 右栏 + → 笔记」，或左栏脚悬浮窗（没会话时开新会话填草稿）。接受多两步，换取「不会发错会话」。
-8. **悬浮窗的发送跟着屏幕上的会话走**：`sidebarRight.mounted` 在主面板顶掉对话时为 `undefined`，此时改为在当前项目空间开新会话、把正文填进输入框，不自动提交——接受，发错会话的代价更高。
-9. **悬浮窗只从右 / 下 / 右下角拉**：位置锚在左上角，从左边 / 上边拉要同时改位置与尺寸，收益小——接受。
-10. **不做虚拟化、超上限丢最旧**：主面板一次渲染全部卡片；`maxNotes` 默认 2000，超出静默丢最旧。接受，便签不该长到那个量；真到了再改分页。
-11. **翻译只做中英互译、按有没有汉字判原文语种**：中英夹排可能判成中文原文，用户可手动切方向——接受，不引入语种识别模型。
-12. **5 个译法来自同一模型一次调用、风格标签固定 5 档**：主模型 / 本地模型由人选一个，不做多模型投票 / 置信度排序；只校验「归一空白和大小写后互不相同」，近义重复无法自动识别——接受。
-13. **历史默认只留最近 500 条、每个词条只留最后一次选择**：不留改选流水、不带导出/复制按钮——接受，一期是「可回查」，不是翻译工作台。
-14. **模型输出被截断（maxTokens）或两次都不合格式就报错**：不降级到另一个引擎、不补位凑 5 条——接受，结果必须来自人选的那个模型。
-15. **翻译输入不落草稿**：关掉浮窗 / 刷新后原文输入框清空，历史仍在磁盘——接受，输入框只是当场的一问，不引第二套暂存。
-16. **首次建索引慢**：本机 1426 个会话约 1.2GB zstd，首次约 23–37 秒（界面显示进度，只此一次，之后落盘复用）；增量按整文件指纹，一个大会话追加一条消息也会整会话重读——接受，换来只碰变过的文件、实现简单。
-17. **对话索引范围**：只收人类来源（`source.kind=user`）的 user 正文 + 助手 text 块 + 会话标题；reasoning、工具调用 / 结果、system 提示、其它来源的注入不搜；单条消息超 20 万字只留前 20 万字。子代理会话也在范围内——接受，宁可同类多几条也不漏主对话。
-18. **搜索索引占盘**：本机 16959 条文档约 109MB（`index.db` WAL），放在 `~/.dsh/cache/notes-search` 派生缓存里可删，删后下次搜索重建——接受。
-19. **打开搜索结果有前提**：对话跳转要 `uiWorkspace.openSession`；文件预览要当前有会话且 `sidebarRight.openResource` 可用，没有时状态行说明；搜索本身不受影响。
+1. **Drafts only reach window level**: `sessionStorage` keeps them per session and they survive a page refresh; closing the app / switching windows loses them — accepted; no second persistent source of truth is introduced.
+2. **The main panel cannot send**: the root seat has no current session id — accepted; sending is in the right sidebar and floating window; the main-panel footer does not promise sending.
+3. **Search is keyword full-text only**: no semantic / synonym / cross-lingual search; terms of ≥3 characters use FTS5 trigram, 2-character terms fall back to `LIKE` (a bit slower on a large DB); no date range / source filter / pagination (top 8 per kind). The cap is 2000 entries, oldest dropped beyond that — accepted; notes are sticky notes, not a knowledge base.
+4. **Sending appends a user message**: it triggers a reply turn in the current session — accepted, that is exactly what "send to the current conversation" means; do not click Send if you do not want to trigger a reply.
+5. **Corrupt files only get a safety net, not repair**: a corrupt draft is renamed and kept, then read as an empty store — accepted; automatically repairing JSON is riskier than losing one visible backup.
+6. **The dialog has no focus trap**: Tab can move outside the dialog; it only does initial focus, Esc, and returning focus on close — accepted; the notes dialog is not a blocking flow; the real protection against "accidentally closing and losing content" is the confirmation.
+7. **The main panel does not offer sending**: it cannot get the current session id; the route is "left-sidebar conversation → right sidebar + → Notes", or the left-sidebar footer floating window (when there is no session, it opens a new one and fills a draft). Accepting two extra steps in exchange for "never sending to the wrong session".
+8. **The floating window's sending follows the session on screen**: `sidebarRight.mounted` is `undefined` when the main panel covers the conversation; then it opens a new session in the current workspace and fills the body into the input box without auto-submitting — accepted; sending to the wrong session costs more.
+9. **The floating window can only be resized from the right / bottom / bottom-right corner**: position is anchored at the top-left; resizing from the left / top would have to change position and size at once, for little gain — accepted.
+10. **No virtualization; over the cap drops the oldest**: the main panel renders all cards at once; `maxNotes` defaults to 2000, beyond that the oldest is silently dropped. Accepted — sticky notes should not grow to that size; if they really do, add pagination then.
+11. **Translation is Chinese–English only, and determines the source language by whether there are Chinese characters**: mixed Chinese–English text may be treated as Chinese source; the user can switch direction manually — accepted; no language identification model is introduced.
+12. **The 5 translations come from one call to the same model, with a fixed set of 5 style labels**: a person picks the main / local model, no multi-model voting / confidence ranking; it only verifies "mutually distinct after normalizing whitespace and case"; near-synonym duplicates cannot be detected automatically — accepted.
+13. **History keeps only the most recent 500 entries by default, and each entry keeps only the last selection**: no change log, no export/copy buttons — accepted; phase one is "reviewable", not a translation workbench.
+14. **If model output is truncated (maxTokens) or fails the format twice, it reports an error**: no fallback to another engine, no padding to make 5 — accepted; results must come from the model the person chose.
+15. **Translation input is not saved as a draft**: after closing the floating window / refreshing, the source input box is empty, history is still on disk — accepted; the input box is just a question for the moment, no second draft store.
+16. **The first index build is slow**: this machine's 1426 sessions are about 1.2GB of zstd; the first build takes about 23–37 seconds (the UI shows progress, once only, reused from disk afterwards); incremental checks are whole-file fingerprints, so appending one message to a big session re-reads the whole session — accepted, in exchange for touching only changed files and a simple implementation.
+17. **Conversation indexing scope**: only human-origin (`source.kind=user`) user text + assistant text blocks + session titles; reasoning, tool calls / results, system prompts, and other injected sources are not searched; a single message over 200k characters keeps only the first 200k. Subagent sessions are in scope too — accepted; better a few more of the same kind than missing the main conversation.
+18. **Search index disk usage**: 16959 documents on this machine use about 109MB (`index.db` WAL); it sits in the derived cache `~/.dsh/cache/notes-search`, is deletable, and the next search rebuilds it — accepted.
+19. **Opening a search result has prerequisites**: conversation jump requires `uiWorkspace.openSession`; file preview requires a current session and a working `sidebarRight.openResource`, otherwise the status line explains; search itself is unaffected.
 
-## 十、变更记录 / 演进史
+## 10. Changelog / history
 
-- 2026-12-20 公开首发 v0.1.0：对外副本去移动端提及，内容对应内部 v0.5.1。
+- 2026-12-20 Public first release v0.1.0: removed mobile mentions from the external copy; content corresponds to internal v0.5.1.
 
-- 2026-12-19 v0.5.0：翻译可选 DSH 默认主模型或本地模型；本地是否可用按 DSH 运行时（listProviders / listModels）判定，同事机器没本地模型时只显示主模型并说明；模型偏好与每条记录的 engine 落盘；两引擎互不偷偷切换；主模型超时单配 120 秒。
-- 2026-12-17 v0.4.0：新增本机搜索页签：FTS5 索引搜对话 + 记忆 / 知识 / 技能 / 插件 / 笔记，懒建 + 按指纹增量，零 token，结果可跳对话 / 开笔记 / 文档预览，窄宽隐藏「在整页打开」。
+- 2026-12-19 v0.5.0: translation can use DSH's default main model or a local model; local availability is determined by the DSH runtime (listProviders / listModels); a colleague's machine without a local model shows only the main model with an explanation; model preference and each record's engine are persisted; the two engines never silently switch; the main-model timeout is separately configured at 120 seconds.
+- 2026-12-17 v0.4.0: added the local search tab: FTS5 index over conversations + memory / knowledge / skills / plugins / notes, lazy build + fingerprint-based incremental updates, zero tokens, results can jump to conversations / open notes / open document preview; the "open full page" link hides at narrow widths.

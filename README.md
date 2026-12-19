@@ -58,6 +58,10 @@ In the main panel, click any card to edit or delete; saving syncs to the right s
 - Each translation entry stores only the latest choice, not a full change log.
 - Search is local only; the index is a derived cache. Conversations searchable are human-source user messages and assistant text blocks (subagent sessions included); message tails beyond 200k characters are not indexed.
 
+## Docs
+
+- [Design document](docs/DESIGN.md)
+
 ## License
 
 [MIT](LICENSE)

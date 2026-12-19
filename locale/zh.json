@@ -2,6 +2,6 @@
   "meta": {
     "title": "笔记",
     "description": "右栏写、改、存，存完直接发到当前对话；浮窗带本机搜索页签（搜对话、记忆、知识、技能、插件、笔记，不调模型）和本地大模型中英翻译页签（每次 5 个译法）。数据在 ~/.dsh/notes/。",
-    "detail": "docs/DESIGN.md"
+    "detail": "docs/DESIGN.zh.md"
   }
 }
