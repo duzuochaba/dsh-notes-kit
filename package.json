@@ -1,0 +1,63 @@
+{
+  "name": "dsh-notes-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "笔记：在右侧页签里随手写、改、存，存完直接发到当前对话；另有本机搜索页签（对话 + 记忆 / 知识 / 技能 / 插件 / 笔记，索引在本地、不调模型）与中英翻译页签（可选 DSH 默认主模型或插件配置的本地模型，本机没有本地模型时只列主模型）。主面板把每一条笔记平铺成卡片墙。",
+  "main": "index.js",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "search.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs",
+    "自检",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "author": "duzuochaba",
+  "icon": "./icon.svg",
+  "meta": {
+    "title": "笔记",
+    "description": "右栏写、改、存，存完发到当前对话；浮窗带中英翻译页签（可选 DSH 默认主模型或本地模型）与本机搜索页签（搜对话、记忆、知识、技能、插件、笔记，不调模型）。数据在本机 ~/.dsh/notes/。"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/duzuochaba/dsh-notes-kit"
+  },
+  "homepage": "https://github.com/duzuochaba/dsh-notes-kit#readme",
+  "bugs": {
+    "url": "https://github.com/duzuochaba/dsh-notes-kit/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  }
+}

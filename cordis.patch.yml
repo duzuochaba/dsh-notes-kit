@@ -1,0 +1,36 @@
+# 笔记（Host 侧）。数据默认落 ~/.dsh/notes/notes.json；
+# 换目录只改这里，不手改 profile 的 package.json / cordis.patch.yml。
+- insert:
+    - id: notes
+      name: 'dsh-notes-kit'
+      config:
+        dataDir: ~/.dsh/notes
+        maxBody: 50000
+        maxNotes: 2000
+        # 翻译有两个来源：DSH 设置里的默认主模型（运行时现取，不配在这里）和下面这个本地模型。
+        # 本地模型是否存在问 DSH 运行时：这台机器没有 omlx-local provider 时，界面只列主模型、不报错。
+        # 换本机模型只改这一段；reasoningEffort 写 default 表示不传该参数。
+        translation:
+          provider: omlx-local
+          model: Qwen4-35B-A3B-oQ4e-mtp
+          label: 本地 Qwen4
+          reasoningEffort: off
+          maxTokens: 2400
+          temperature: 0.8
+          maxChars: 2000
+          maxHistory: 500
+          # 本地模型慢，给 300 秒；主模型默认 120 秒。两者都按毫秒。
+          timeoutMs: 300000
+          defaultTimeoutMs: 120000
+        # 本机搜索：索引是派生缓存（~/.dsh/cache/notes-search/index.db），删了会自动重建。
+        # 换目录只改这里；全部是本机关键词检索，不调用任何模型。
+        search:
+          indexDir: ~/.dsh/cache/notes-search
+          sessionsRoot: ~/.dsh/sessions
+          memoryRoot: ~/智能体/记忆
+          knowledgeRoot: ~/智能体/知识
+          skillRoots:
+            - ~/智能体/技能
+            - ~/.dsh/skills
+          pluginRoot: ~/智能体/插件
+          maxFileBytes: 1500000

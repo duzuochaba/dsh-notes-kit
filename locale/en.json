@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Notes",
+    "description": "Write, edit and save in the right sidebar tab, then send a note straight to the current conversation. The floating notes window also has a local search tab (chats, memory, knowledge, skills, plugins and notes; on-device, no model call) and a local-LLM Chinese↔English translation tab: five versions per request, with history and your pick kept on this machine.",
+    "detail": "docs/DESIGN.md"
+  }
+}
